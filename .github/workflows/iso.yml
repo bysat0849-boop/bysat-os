@@ -1,0 +1,63 @@
+name: iso
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y live-build librsvg2-bin fonts-dejavu-core
+          mkdir os && cd os
+          lb config --distribution trixie --architectures amd64 --binary-images iso-hybrid --apt-recommends false \
+            --archive-areas "main contrib non-free-firmware" --iso-volume "BYSAT_OS" --iso-application "Bysat OS" \
+            --bootappend-live "boot=live components locales=tr_TR.UTF-8 keyboard-layouts=tr timezone=Europe/Istanbul"
+          cat > config/package-lists/my.list.chroot <<'EOF'
+          live-boot live-config live-config-systemd user-setup sudo locales libpam-systemd dbus-user-session
+          xorg xinit icewm pcmanfm xterm mousepad conky-all fonts-dejavu-core
+          network-manager network-manager-gnome firefox-esr firefox-esr-l10n-tr
+          firmware-iwlwifi firmware-realtek firmware-atheros
+          EOF
+          mkdir -p config/includes.chroot/usr/share/bysat config/includes.chroot/etc/icewm config/includes.chroot/etc/profile.d config/hooks/normal
+          cat > logo.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
+          <rect width="1920" height="1080" fill="#0b1020"/>
+          <polygon points="960,180 1220,330 1220,630 960,780 700,630 700,330" fill="none" stroke="#22d3ee" stroke-width="24"/>
+          <text x="960" y="560" font-family="DejaVu Sans" font-size="240" font-weight="bold" text-anchor="middle" fill="#ffffff">B</text>
+          <text x="960" y="920" font-family="DejaVu Sans" font-size="100" font-weight="bold" text-anchor="middle" fill="#22d3ee">BYSAT OS</text>
+          </svg>
+          EOF
+          rsvg-convert logo.svg -o config/includes.chroot/usr/share/bysat/wall.png
+          cp -a /usr/share/live/build/bootloaders config/bootloaders
+          rsvg-convert -w 640 -h 480 logo.svg -o splash.png
+          find config/bootloaders -type f -name 'splash.svg' -exec cp logo.svg {} \;
+          find config/bootloaders -type f -name 'splash.png' -exec cp splash.png {} \;
+          cat > config/includes.chroot/etc/icewm/preferences <<'EOF'
+          DesktopBackgroundImage="/usr/share/bysat/wall.png"
+          DesktopBackgroundScaled=1
+          EOF
+          cat > config/includes.chroot/etc/icewm/startup <<'EOF'
+          #!/bin/sh
+          nm-applet &
+          conky &
+          EOF
+          chmod +x config/includes.chroot/etc/icewm/startup
+          cat > config/includes.chroot/etc/profile.d/bysat.sh <<'EOF'
+          if [ -z "$DISPLAY" ] && [ "$(tty)" = /dev/tty1 ]; then exec startx /usr/bin/icewm-session; fi
+          EOF
+          cat > config/hooks/normal/9000-bysat.hook.chroot <<'EOF'
+          #!/bin/sh
+          sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="Bysat OS"/' /usr/lib/os-release
+          echo 'Bysat OS' > /etc/issue
+          echo 'tr_TR.UTF-8 UTF-8' >> /etc/locale.gen
+          locale-gen
+          EOF
+          chmod +x config/hooks/normal/9000-bysat.hook.chroot
+          lb build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bysat-os
+          path: os/*.iso
+          
